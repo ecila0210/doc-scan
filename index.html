@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>文件掃描</title>
+<meta name="claude:search" content="A phone document scanner: take photos of paper documents, the page finds the paper's corners, straightens it and turns the background clean white like a scanner. Pages collect in a grid that can be reordered, re-cropped or deleted, then saved together as one PDF or one JPG at a time. Similar to a scanning app such as CamScanner or the Notes document scanner.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="文件掃描">
+<meta name="theme-color" content="#ff4f2e">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f1f1ee,#17181b);--ink:light-dark(#151619,#f2f2ef);--mut:light-dark(#5d6066,#a6a9ae);--card:light-dark(#ffffff,#24262a);--line:light-dark(#d9d9d3,#35373c);--acc:#ff4f2e;--accInk:#fff}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:16px/1.5 "Noto Sans TC",system-ui,-apple-system,sans-serif;overflow:hidden}
+button,label.btn{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,label.btn:focus-within{outline:3px solid var(--acc);outline-offset:2px}
+.vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0)}
+header{display:flex;align-items:flex-end;gap:12px;padding:16px max(16px,env(safe-area-inset-right)) 12px max(16px,env(safe-area-inset-left));padding-top:max(16px,env(safe-area-inset-top))}
+h1{font-size:clamp(28px,6vw,40px);line-height:1.05;margin:0;font-weight:700;letter-spacing:.02em}
+#cnt{color:var(--mut);padding-bottom:3px;flex:1}
+#clr{background:none;border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 14px;color:var(--mut)}
+#clr.warn{border-color:var(--acc);color:var(--acc)}
+main{flex:1;overflow:auto;padding:6px max(16px,env(safe-area-inset-right)) 130px max(16px,env(safe-area-inset-left))}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:18px;align-content:start;max-width:1240px}
+.pg{display:flex;flex-direction:column;gap:8px}
+.pg .im{background:var(--card);border:0;padding:0;aspect-ratio:3/4;display:grid;place-items:center;border-radius:6px;box-shadow:0 1px 2px #0002,0 6px 18px #0000001f;overflow:hidden}
+.pg img{max-width:100%;max-height:100%;display:block}
+.pg .row{display:flex;align-items:center;gap:4px}
+.pg .n{flex:1;font-weight:700}
+.pg .row button{width:44px;height:44px;border:1px solid var(--line);background:var(--card);border-radius:10px;font-size:18px;display:grid;place-items:center}
+.pg .row button:disabled{opacity:.35}
+#empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px;padding:6vh 8px;max-width:520px;margin:0 auto}
+#empty svg{width:min(78vw,340px);height:auto}
+#empty h2{margin:0;font-size:24px}
+#empty p{margin:0;color:var(--mut)}
+.steps{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:4px}
+.steps span{background:var(--card);border:1px solid var(--line);border-radius:999px;padding:6px 14px;font-size:14px}
+.bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;padding:12px max(16px,env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));background:var(--bg);border-top:1px solid var(--line);justify-content:center}
+.btn{min-height:56px;border-radius:14px;border:1px solid var(--line);background:var(--card);display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:0 18px;font-weight:500;flex:1;max-width:220px;position:relative}
+.btn.pri{background:var(--acc);color:var(--accInk);border-color:var(--acc);font-weight:700;flex:1.4;max-width:300px}
+.btn svg{width:22px;height:22px;flex:none}
+.btn:disabled{opacity:.4}
+#toast{position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#151619;color:#fff;padding:10px 18px;border-radius:999px;font-size:15px;opacity:0;pointer-events:none;transition:opacity .2s;white-space:nowrap;z-index:30}
+#toast.on{opacity:1}
+/* editor */
+#ed{position:fixed;inset:0;background:#101113;color:#f2f2ef;display:flex;flex-direction:column;z-index:20}
+#ed[hidden]{display:none}
+#ed .top{display:flex;align-items:center;gap:8px;padding:10px 12px;padding-top:max(10px,env(safe-area-inset-top))}
+#ed .top b{flex:1;text-align:center;font-size:17px}
+#ed button{background:#26282c;border:1px solid #3a3c41;color:#f2f2ef;border-radius:10px;min-height:44px;padding:0 14px}
+#ed button.pri{background:var(--acc);border-color:var(--acc);font-weight:700}
+.tabs{display:flex;justify-content:center;gap:6px;padding:0 12px 8px}
+.tabs button[aria-pressed=true]{background:#f2f2ef;color:#101113;border-color:#f2f2ef}
+#stage{flex:1;position:relative;display:grid;place-items:center;touch-action:none;overflow:hidden;margin:0 12px}
+#ecv{display:block}
+#esv{position:absolute;overflow:visible}
+#esv polygon{fill:#ff4f2e22;stroke:var(--acc);stroke-width:2}
+#esv .h{cursor:grab}
+#esv .h circle.v{fill:#fff;stroke:var(--acc);stroke-width:3}
+#esv .h circle.t{fill:transparent}
+#res{max-width:100%;max-height:100%;display:block;background:#fff;box-shadow:0 8px 30px #0008}
+#busy{position:absolute;inset:auto auto 12px 50%;transform:translateX(-50%);background:#000c;padding:6px 14px;border-radius:999px;font-size:14px}
+#ed .ctl{padding:10px 12px calc(12px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:10px}
+#ed .ctl .r{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.modes button[aria-pressed=true]{background:var(--acc)!important;border-color:var(--acc)!important;font-weight:700}
+.sl{display:flex;align-items:center;gap:10px;justify-content:center;font-size:14px}
+.sl input{width:min(60vw,280px);accent-color:var(--acc);height:32px}
+#edel.warn{border-color:var(--acc);color:var(--acc)}
+#hint{font-size:14px;color:#a6a9ae;text-align:center;margin:0}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>文件掃描</h1>
+  <span id="cnt">還沒有頁面</span>
+  <button id="clr" type="button" hidden>全部清除</button>
+</header>
+<main>
+  <div id="empty">
+    <svg viewBox="0 0 340 250" aria-hidden="true">
+      <rect x="0" y="150" width="340" height="100" rx="8" fill="#6b5a4a"/>
+      <rect x="0" y="150" width="340" height="14" fill="#5a4b3e"/>
+      <polygon points="70,92 250,78 282,228 44,236" fill="#d8d6cf"/>
+      <polygon points="70,92 250,78 282,228 44,236" fill="none" stroke="#ff4f2e" stroke-width="3" stroke-dasharray="8 6"/>
+      <g fill="#9a978f"><rect x="96" y="112" width="110" height="7" rx="3" transform="rotate(-4 96 112)"/><rect x="94" y="132" width="140" height="6" rx="3" transform="rotate(-3 94 132)"/><rect x="92" y="150" width="128" height="6" rx="3" transform="rotate(-2 92 150)"/><rect x="88" y="170" width="146" height="6" rx="3" transform="rotate(-1 88 170)"/><rect x="86" y="190" width="96" height="6" rx="3"/></g>
+      <g fill="#fff" stroke="#ff4f2e" stroke-width="3"><circle cx="70" cy="92" r="7"/><circle cx="250" cy="78" r="7"/><circle cx="282" cy="228" r="7"/><circle cx="44" cy="236" r="7"/></g>
+      <path d="M262 30 l40 0 a4 4 0 0 1 4 4 l0 52 a4 4 0 0 1 -4 4 l-40 0 a4 4 0 0 1 -4 -4 l0 -52 a4 4 0 0 1 4 -4z" fill="#ffffff" stroke="#151619" stroke-width="3"/>
+      <rect x="266" y="40" width="32" height="40" fill="#fff" stroke="#151619" stroke-width="1.5"/>
+      <g fill="#c8c6bf"><rect x="270" y="46" width="22" height="3"/><rect x="270" y="53" width="24" height="3"/><rect x="270" y="60" width="18" height="3"/></g>
+    </svg>
+    <h2>拍下文件，自動變成掃描檔</h2>
+    <p>自動找出紙張四個角、拉正、把底色洗成乾淨的白色。一張接一張拍，最後合成一份 PDF。</p>
+    <div class="steps"><span>拍照</span><span>自動裁切去背</span><span>調整或重拍</span><span>匯出 PDF</span></div>
+  </div>
+  <div id="grid"></div>
+</main>
+<nav class="bar">
+  <label class="btn pri" for="cam"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>拍照<input class="vh" id="cam" type="file" accept="image/*" capture="environment"></label>
+  <label class="btn" for="lib"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 16l5-5 4 4 3-3 4 4"/></svg>相簿<input class="vh" id="lib" type="file" accept="image/*" multiple></label>
+  <button class="btn" id="pdf" type="button" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>匯出 PDF</button>
+</nav>
+<div id="toast" role="status"></div>
+
+<div id="ed" hidden>
+  <div class="top"><button id="ecancel" type="button">取消</button><b id="etitle">第 1 頁</b><button id="edone" class="pri" type="button">完成</button></div>
+  <div class="tabs"><button id="tcrop" type="button" aria-pressed="true">調整四角</button><button id="tres" type="button" aria-pressed="false">看結果</button></div>
+  <div id="stage">
+    <canvas id="ecv"></canvas>
+    <svg id="esv"><polygon id="epoly"/></svg>
+    <img id="res" alt="掃描結果" hidden>
+    <div id="busy" hidden>處理中…</div>
+  </div>
+  <div class="ctl">
+    <p id="hint">拖曳四個圓點對準紙張的角</p>
+    <div class="r modes"><button type="button" data-m="color">彩色掃描</button><button type="button" data-m="bw">黑白文件</button><button type="button" data-m="orig">原色</button></div>
+    <div class="sl"><label for="elvl">白底強度</label><input id="elvl" type="range" min="0" max="100" value="55"></div>
+    <div class="r"><button id="eauto" type="button">自動偵測</button><button id="efull" type="button">整張</button><button id="erot" type="button">旋轉 90°</button><button id="ejpg" type="button">存 JPG</button><button id="edel" type="button">刪除</button></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s);
+const cv=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
+const toBlob=(c,q=.88)=>new Promise(r=>c.toBlob(r,'image/jpeg',q));
+const tick=()=>new Promise(r=>setTimeout(r,30));
+const MAXS=2400;
+let pages=[],db=null,dl=null;
+let defMode='color',defLvl=55;
+try{defMode=localStorage.getItem('scanMode')||'color';defLvl=+(localStorage.getItem('scanLvl')||55)}catch(e){}
+
+/* ---------- toast ---------- */
+let tt;
+function toast(t,hide){const e=$('#toast');e.textContent=t;e.classList.add('on');clearTimeout(tt);if(hide!==false)tt=setTimeout(()=>e.classList.remove('on'),hide===0?99999:2200)}
+
+/* ---------- storage ---------- */
+function idb(){return new Promise(r=>{try{const q=indexedDB.open('docscan',1);q.onupgradeneeded=()=>q.result.createObjectStore('p',{keyPath:'id'});q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)}catch(e){r(null)}})}
+function put(p){if(!db)return;try{const {url,...rec}=p;db.transaction('p','readwrite').objectStore('p').put(rec)}catch(e){}}
+function drop(id){if(!db)return;try{db.transaction('p','readwrite').objectStore('p').delete(id)}catch(e){}}
+async function loadAll(){
+  db=await idb();if(!db)return;
+  const all=await new Promise(r=>{try{const q=db.transaction('p').objectStore('p').getAll();q.onsuccess=()=>r(q.result||[]);q.onerror=()=>r([])}catch(e){r([])}});
+  pages=all.filter(p=>p.out&&p.src).sort((a,b)=>a.o-b.o);
+  pages.forEach(p=>p.url=URL.createObjectURL(p.out));
+  render();
+}
+
+/* ---------- image io ---------- */
+async function fileToCanvas(f){
+  let bmp;
+  try{bmp=await createImageBitmap(f,{imageOrientation:'from-image'})}
+  catch(e){bmp=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=URL.createObjectURL(f)})}
+  const w0=bmp.width,h0=bmp.height,s=Math.min(1,MAXS/Math.max(w0,h0));
+  const c=cv(Math.round(w0*s),Math.round(h0*s));c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
+  if(bmp.close)bmp.close();
+  return c;
+}
+
+/* ---------- corner detection ---------- */
+function inset(c){const w=c.width,h=c.height,m=.04;return [[w*m,h*m],[w*(1-m),h*m],[w*(1-m),h*(1-m)],[w*m,h*(1-m)]]}
+function full(c){const w=c.width,h=c.height;return [[0,0],[w,0],[w,h],[0,h]]}
+function area(q){let a=0;for(let i=0;i<4;i++){const p=q[i],n=q[(i+1)%4];a+=p[0]*n[1]-n[0]*p[1]}return Math.abs(a)/2}
+function detect(c){
+  const s=Math.min(1,360/Math.max(c.width,c.height)),w=Math.round(c.width*s),h=Math.round(c.height*s),N=w*h;
+  const k=cv(w,h),x=k.getContext('2d');x.drawImage(c,0,0,w,h);
+  const d=x.getImageData(0,0,w,h).data,g=new Uint8Array(N),hist=new Array(256).fill(0);
+  for(let i=0;i<N;i++){const v=(d[i*4]*77+d[i*4+1]*150+d[i*4+2]*29)>>8;g[i]=v;hist[v]++}
+  let sum=0;for(let i=0;i<256;i++)sum+=i*hist[i];
+  let sB=0,wB=0,best=-1,th=128;
+  for(let t=0;t<256;t++){wB+=hist[t];if(!wB)continue;const wF=N-wB;if(!wF)break;sB+=t*hist[t];const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*((mB-mF)**2);if(v>best){best=v;th=t}}
+  const lab=new Int32Array(N),st=new Int32Array(N);let L=0,bestL=0,bestN=0;
+  for(let i=0;i<N;i++){
+    if(g[i]<=th||lab[i])continue;L++;let n=0,sp=0;st[sp++]=i;lab[i]=L;
+    while(sp){const p=st[--sp];n++;const px=p%w;
+      if(px>0&&!lab[p-1]&&g[p-1]>th){lab[p-1]=L;st[sp++]=p-1}
+      if(px<w-1&&!lab[p+1]&&g[p+1]>th){lab[p+1]=L;st[sp++]=p+1}
+      if(p>=w&&!lab[p-w]&&g[p-w]>th){lab[p-w]=L;st[sp++]=p-w}
+      if(p<N-w&&!lab[p+w]&&g[p+w]>th){lab[p+w]=L;st[sp++]=p+w}}
+    if(n>bestN){bestN=n;bestL=L}
+  }
+  if(!bestL)return inset(c);
+  let tl=[0,0,1e9],tr=[0,0,-1e9],br=[0,0,-1e9],bl=[0,0,1e9];
+  for(let i=0;i<N;i++){if(lab[i]!==bestL)continue;const px=i%w,py=(i-px)/w,a=px+py,b=px-py;
+    if(a<tl[2])tl=[px,py,a];if(a>br[2])br=[px,py,a];if(b>tr[2])tr=[px,py,b];if(b<bl[2])bl=[px,py,b]}
+  const q=[tl,tr,br,bl].map(p=>[Math.min(c.width,(p[0]+.5)/s),Math.min(c.height,(p[1]+.5)/s)]);
+  const r=area(q)/(c.width*c.height);
+  if(r<.12)return inset(c);
+  return q;
+}
+
+/* ---------- perspective warp ---------- */
+function homo(from,to){
+  const A=[],B=[];
+  for(let i=0;i<4;i++){const [u,v]=from[i],[x,y]=to[i];
+    A.push([u,v,1,0,0,0,-u*x,-v*x]);B.push(x);
+    A.push([0,0,0,u,v,1,-u*y,-v*y]);B.push(y)}
+  for(let i=0;i<8;i++){
+    let m=i;for(let r=i+1;r<8;r++)if(Math.abs(A[r][i])>Math.abs(A[m][i]))m=r;
+    [A[i],A[m]]=[A[m],A[i]];[B[i],B[m]]=[B[m],B[i]];
+    for(let r=i+1;r<8;r++){const f=A[r][i]/A[i][i];for(let k=i;k<8;k++)A[r][k]-=f*A[i][k];B[r]-=f*B[i]}
+  }
+  const X=new Array(8);
+  for(let i=7;i>=0;i--){let s=B[i];for(let k=i+1;k<8;k++)s-=A[i][k]*X[k];X[i]=s/A[i][i]}
+  return X;
+}
+function warp(src,q){
+  const dist=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  let W=Math.max(dist(q[0],q[1]),dist(q[3],q[2])),H=Math.max(dist(q[0],q[3]),dist(q[1],q[2]));
+  const sc=Math.min(1,2200/Math.max(W,H));W=Math.max(8,Math.round(W*sc));H=Math.max(8,Math.round(H*sc));
+  const m=homo([[0,0],[W,0],[W,H],[0,H]],q);
+  const sw=src.width,sh=src.height,sd=src.getContext('2d').getImageData(0,0,sw,sh).data;
+  const o=cv(W,H),ox=o.getContext('2d'),od=ox.createImageData(W,H),D=od.data;
+  for(let v=0;v<H;v++){const vv=v+.5;
+    for(let u=0;u<W;u++){const uu=u+.5,z=m[6]*uu+m[7]*vv+1,x=(m[0]*uu+m[1]*vv+m[2])/z-.5,y=(m[3]*uu+m[4]*vv+m[5])/z-.5;
+      let x0=Math.floor(x),y0=Math.floor(y);if(x0<0)x0=0;if(y0<0)y0=0;if(x0>sw-2)x0=sw-2;if(y0>sh-2)y0=sh-2;
+      let fx=x-x0,fy=y-y0;fx=fx<0?0:fx>1?1:fx;fy=fy<0?0:fy>1?1:fy;
+      const i=(y0*sw+x0)*4,j=i+sw*4,k=(v*W+u)*4;
+      for(let c=0;c<3;c++){const a=sd[i+c]+(sd[i+4+c]-sd[i+c])*fx,b=sd[j+c]+(sd[j+4+c]-sd[j+c])*fx;D[k+c]=a+(b-a)*fy}
+      D[k+3]=255}}
+  ox.putImageData(od,0,0);return o;
+}
+
+/* ---------- scan look: flatten lighting, white background ---------- */
+function enhance(c,mode,lvl){
+  if(mode==='orig')return c;
+  const w=c.width,h=c.height,x=c.getContext('2d'),im=x.getImageData(0,0,w,h),d=im.data;
+  const sw=Math.max(8,Math.round(w/24)),sh=Math.max(8,Math.round(h/24));
+  const s=cv(sw,sh),sx=s.getContext('2d');sx.imageSmoothingQuality='high';sx.drawImage(c,0,0,sw,sh);
+  const a=sx.getImageData(0,0,sw,sh),A=a.data,T=new Uint8ClampedArray(A.length),R=2;
+  for(let y=0;y<sh;y++)for(let xx=0;xx<sw;xx++)for(let ch=0;ch<3;ch++){let m=0;for(let k=-R;k<=R;k++){const q=Math.min(sw-1,Math.max(0,xx+k));const v=A[(y*sw+q)*4+ch];if(v>m)m=v}T[(y*sw+xx)*4+ch]=m}
+  for(let y=0;y<sh;y++)for(let xx=0;xx<sw;xx++)for(let ch=0;ch<3;ch++){let m=0;for(let k=-R;k<=R;k++){const q=Math.min(sh-1,Math.max(0,y+k));const v=T[(q*sw+xx)*4+ch];if(v>m)m=v}A[(y*sw+xx)*4+ch]=m}
+  sx.putImageData(a,0,0);
+  const bg=cv(w,h),bx=bg.getContext('2d');bx.imageSmoothingQuality='high';bx.drawImage(s,0,0,w,h);
+  const Bd=bx.getImageData(0,0,w,h).data,f=lvl/100;
+  if(mode==='bw'){
+    const lo=60+f*70,hi=245-f*35,k=255/(hi-lo);
+    for(let i=0;i<d.length;i+=4){const L=d[i]*.299+d[i+1]*.587+d[i+2]*.114,bL=Math.max(20,Bd[i]*.299+Bd[i+1]*.587+Bd[i+2]*.114);
+      let v=(L/bL*255-lo)*k;v=v<0?0:v>255?255:v;d[i]=d[i+1]=d[i+2]=v}
+  }else{
+    const lo=20+f*50,hi=250-f*30,k=255/(hi-lo);
+    for(let i=0;i<d.length;i+=4)for(let ch=0;ch<3;ch++){let v=(d[i+ch]/Math.max(20,Bd[i+ch])*255-lo)*k;d[i+ch]=v<0?0:v>255?255:v}
+  }
+  x.putImageData(im,0,0);return c;
+}
+function rotate(c,r){r=((r%4)+4)%4;if(!r)return c;const o=r%2?cv(c.height,c.width):cv(c.width,c.height),x=o.getContext('2d');x.translate(o.width/2,o.height/2);x.rotate(r*Math.PI/2);x.drawImage(c,-c.width/2,-c.height/2);return o}
+function pipeline(src,q,mode,lvl,rot){return rotate(enhance(warp(src,q),mode,lvl),rot)}
+async function build(p,src){
+  const r=pipeline(src,p.q,p.mode,p.lvl,p.rot);
+  p.out=await toBlob(r);p.w=r.width;p.h=r.height;
+  if(p.url)URL.revokeObjectURL(p.url);p.url=URL.createObjectURL(p.out);
+}
+
+/* ---------- add photos ---------- */
+let busy=false;
+async function addFiles(list){
+  const files=[...list];if(!files.length)return;
+  busy=true;let ok=0;
+  for(let i=0;i<files.length;i++){
+    toast(files.length>1?`處理中 ${i+1}/${files.length}`:'處理中…',0);await tick();
+    try{
+      const c=await fileToCanvas(files[i]);
+      const p={id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),o:Date.now()+i,q:detect(c),mode:defMode,lvl:defLvl,rot:0,src:await toBlob(c,.9)};
+      await build(p,c);pages.push(p);put(p);ok++;render();
+    }catch(e){console.error(e)}
+  }
+  busy=false;
+  toast(ok===files.length?`已加入 ${ok} 頁，點頁面可以微調`:`加入 ${ok} 頁，${files.length-ok} 張讀不到`);
+  const m=$('main');m.scrollTop=m.scrollHeight;
+}
+for(const id of ['#cam','#lib'])$(id).addEventListener('change',e=>{const f=e.target.files;addFiles(f).finally(()=>{e.target.value=''})});
+
+/* ---------- grid ---------- */
+function render(){
+  const n=pages.length;
+  $('#empty').hidden=n>0;$('#clr').hidden=!n;$('#pdf').disabled=!n;
+  $('#cnt').textContent=n?`${n} 頁`:'還沒有頁面';
+  $('#grid').innerHTML=pages.map((p,i)=>`<div class="pg"><button class="im" type="button" data-e="${i}" aria-label="編輯第 ${i+1} 頁"><img src="${p.url}" alt=""></button><div class="row"><span class="n">${i+1}</span><button type="button" data-l="${i}" ${i?'':'disabled'} aria-label="往前">‹</button><button type="button" data-r="${i}" ${i<n-1?'':'disabled'} aria-label="往後">›</button></div></div>`).join('');
+}
+function reorder(){pages.forEach((p,i)=>{p.o=i;put(p)});render()}
+$('#grid').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;const d=b.dataset;
+  if(d.e!=null)openEd(+d.e);
+  else if(d.l!=null){const i=+d.l;[pages[i-1],pages[i]]=[pages[i],pages[i-1]];reorder()}
+  else if(d.r!=null){const i=+d.r;[pages[i+1],pages[i]]=[pages[i],pages[i+1]];reorder()}
+});
+let clrT;
+$('#clr').addEventListener('click',e=>{
+  const b=e.currentTarget;
+  if(!b.classList.contains('warn')){b.classList.add('warn');b.textContent='再按一次確認清除';clearTimeout(clrT);clrT=setTimeout(()=>{b.classList.remove('warn');b.textContent='全部清除'},3000);return}
+  pages.forEach(p=>{drop(p.id);URL.revokeObjectURL(p.url)});pages=[];b.classList.remove('warn');b.textContent='全部清除';render();toast('已清除');
+});
+
+/* ---------- downloads ---------- */
+const stamp=()=>{const d=new Date(),z=n=>String(n).padStart(2,'0');return `${d.getFullYear()}${z(d.getMonth()+1)}${z(d.getDate())}_${z(d.getHours())}${z(d.getMinutes())}`};
+function anchorSave(filename,data){
+  const u=URL.createObjectURL(data),a=document.createElement('a');a.href=u;a.download=filename;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(u),60000);toast('已下載');
+}
+async function save(filename,data){
+  if(dl){
+    try{await dl.save({filename,data});toast('已存檔')}
+    catch(e){const c=e&&e.code;toast(c==='declined'?'已取消':c==='host_unavailable'?'這個 App 不能存檔，請用瀏覽器開啟':c==='rate_limited'?'請稍等再試':'存檔失敗')}
+    return;
+  }
+  const type=filename.endsWith('.pdf')?'application/pdf':'image/jpeg';
+  let file=null;try{file=new File([data],filename,{type})}catch(e){}
+  if(file&&navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file]});toast('完成');return}
+    catch(e){if(e&&e.name==='AbortError'){toast('已取消');return}}
+  }
+  anchorSave(filename,data);
+}
+$('#pdf').addEventListener('click',async()=>{
+  if(!pages.length||busy)return;
+  if(!window.jspdf){toast('PDF 元件還在載入，請稍候');return}
+  toast('製作 PDF…',0);await tick();
+  try{
+    const {jsPDF}=window.jspdf;let doc;
+    for(let i=0;i<pages.length;i++){
+      const p=pages[i],W=210,H=Math.round(W*p.h/p.w*100)/100,o=W>H?'l':'p';
+      if(!i)doc=new jsPDF({unit:'mm',format:[W,H],orientation:o,compress:true});else doc.addPage([W,H],o);
+      doc.addImage(new Uint8Array(await p.out.arrayBuffer()),'JPEG',0,0,W,H);
+    }
+    await save(`掃描_${stamp()}.pdf`,doc.output('blob'));
+  }catch(e){console.error(e);toast('PDF 製作失敗')}
+});
+
+/* ---------- editor ---------- */
+const ed={i:-1,src:null,q:null,mode:'color',lvl:55,rot:0,view:'crop',sc:1};
+const ecv=$('#ecv'),esv=$('#esv'),stage=$('#stage'),SVGNS='http://www.w3.org/2000/svg';
+const handles=[0,1,2,3].map(k=>{const g=document.createElementNS(SVGNS,'g');g.setAttribute('class','h');g.innerHTML='<circle class="t" r="24"/><circle class="v" r="11"/>';g.dataset.k=k;esv.appendChild(g);return g});
+async function openEd(i){
+  const p=pages[i];if(!p)return;
+  toast('開啟中…',0);
+  try{ed.src=await fileToCanvas(p.src)}catch(e){toast('讀不到這張');return}
+  $('#toast').classList.remove('on');
+  Object.assign(ed,{i,q:p.q.map(a=>a.slice()),mode:p.mode,lvl:p.lvl,rot:p.rot});
+  $('#etitle').textContent=`第 ${i+1} 頁`;$('#elvl').value=ed.lvl;
+  const del=$('#edel');del.classList.remove('warn');del.textContent='刪除';
+  $('#ed').hidden=false;setModes();setView('crop');
+}
+function closeEd(){$('#ed').hidden=true;ed.src=null;const r=$('#res');if(r.src)URL.revokeObjectURL(r.src);r.removeAttribute('src')}
+function setModes(){document.querySelectorAll('.modes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===ed.mode));$('#elvl').disabled=ed.mode==='orig'}
+function setView(v){
+  ed.view=v;$('#tcrop').setAttribute('aria-pressed',v==='crop');$('#tres').setAttribute('aria-pressed',v==='res');
+  const crop=v==='crop';ecv.hidden=!crop;esv.style.display=crop?'':'none';$('#res').hidden=crop;
+  $('#hint').textContent=crop?'拖曳四個圓點對準紙張的角':'這是存檔後的樣子';
+  if(crop)layout();else preview();
+}
+function layout(){
+  if(!ed.src||ed.view!=='crop')return;
+  const W=stage.clientWidth-8,H=stage.clientHeight-8,s=Math.min(W/ed.src.width,H/ed.src.height),dw=Math.round(ed.src.width*s),dh=Math.round(ed.src.height*s),r=window.devicePixelRatio||1;
+  ed.sc=s;ecv.width=dw*r;ecv.height=dh*r;ecv.style.width=dw+'px';ecv.style.height=dh+'px';
+  ecv.getContext('2d').drawImage(ed.src,0,0,ecv.width,ecv.height);
+  esv.setAttribute('width',dw);esv.setAttribute('height',dh);esv.style.width=dw+'px';esv.style.height=dh+'px';
+  drawQ();
+}
+function drawQ(){
+  const s=ed.sc,pts=ed.q.map(p=>[p[0]*s,p[1]*s]);
+  $('#epoly').setAttribute('points',pts.map(p=>p.join(',')).join(' '));
+  handles.forEach((g,k)=>g.setAttribute('transform',`translate(${pts[k][0]},${pts[k][1]})`));
+}
+const ro=new ResizeObserver(()=>layout());ro.observe(stage);
+let drag=-1;
+esv.addEventListener('pointerdown',e=>{const g=e.target.closest('.h');if(!g)return;drag=+g.dataset.k;esv.setPointerCapture(e.pointerId);e.preventDefault()});
+esv.addEventListener('pointermove',e=>{
+  if(drag<0)return;const r=esv.getBoundingClientRect(),s=ed.sc;
+  ed.q[drag]=[Math.max(0,Math.min(ed.src.width,(e.clientX-r.left)/s)),Math.max(0,Math.min(ed.src.height,(e.clientY-r.top)/s))];drawQ();
+});
+const endDrag=()=>{drag=-1};esv.addEventListener('pointerup',endDrag);esv.addEventListener('pointercancel',endDrag);
+
+let pv=0;
+async function preview(){
+  if(!ed.src)return;const my=++pv;$('#busy').hidden=false;await tick();if(my!==pv)return;
+  const c=pipeline(ed.src,ed.q,ed.mode,ed.lvl,ed.rot),b=await toBlob(c,.85);
+  if(my!==pv)return;const r=$('#res');if(r.src)URL.revokeObjectURL(r.src);r.src=URL.createObjectURL(b);$('#busy').hidden=true;
+}
+$('#tcrop').addEventListener('click',()=>setView('crop'));
+$('#tres').addEventListener('click',()=>setView('res'));
+document.querySelector('.modes').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;ed.mode=b.dataset.m;setModes();if(ed.view==='res')preview();else setView('res')});
+let lt;$('#elvl').addEventListener('input',e=>{ed.lvl=+e.target.value;clearTimeout(lt);lt=setTimeout(()=>{if(ed.view==='res')preview();else setView('res')},250)});
+$('#eauto').addEventListener('click',()=>{ed.q=detect(ed.src);setView('crop')});
+$('#efull').addEventListener('click',()=>{ed.q=full(ed.src);setView('crop')});
+$('#erot').addEventListener('click',()=>{ed.rot=(ed.rot+1)%4;setView('res')});
+$('#ecancel').addEventListener('click',closeEd);
+$('#edone').addEventListener('click',async()=>{
+  const p=pages[ed.i];if(!p)return closeEd();
+  Object.assign(p,{q:ed.q,mode:ed.mode,lvl:ed.lvl,rot:ed.rot});
+  try{localStorage.setItem('scanMode',ed.mode);localStorage.setItem('scanLvl',ed.lvl)}catch(e){}
+  defMode=ed.mode;defLvl=ed.lvl;
+  $('#busy').hidden=false;await tick();
+  await build(p,ed.src);put(p);$('#busy').hidden=true;closeEd();render();toast('已更新');
+});
+$('#ejpg').addEventListener('click',async()=>{
+  const p=pages[ed.i];if(!p)return;
+  const c=pipeline(ed.src,ed.q,ed.mode,ed.lvl,ed.rot);
+  await save(`掃描_第${ed.i+1}頁.jpg`,await toBlob(c,.92));
+});
+$('#edel').addEventListener('click',e=>{
+  const b=e.currentTarget;
+  if(!b.classList.contains('warn')){b.classList.add('warn');b.textContent='再按一次刪除';return}
+  const p=pages[ed.i];if(p){drop(p.id);URL.revokeObjectURL(p.url);pages.splice(ed.i,1);reorder()}
+  closeEd();toast('已刪除');
+});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#ed').hidden)closeEd()});
+
+/* ---------- start ---------- */
+render();loadAll();
+if(window.claude&&window.claude.use)window.claude.use('downloads').then(d=>{dl=d}).catch(()=>{});
+}
+</script>
+</body>
+</html>
