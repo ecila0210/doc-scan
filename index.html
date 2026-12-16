@@ -187,7 +187,7 @@ main{flex:1;overflow:auto;padding:4px max(16px,env(safe-area-inset-right)) 140px
   <video id="vid" playsinline muted autoplay></video>
   <canvas id="ov"></canvas>
   <div id="flash"></div>
-  <div class="ctop"><button id="cclose" type="button">✕</button><span id="chint">開啟相機…</span><button id="cauto" type="button" aria-pressed="true">自動拍</button></div>
+  <div class="ctop"><button id="cclose" type="button">✕</button><span id="chint">開啟相機…</span><span style="width:44px"></span></div>
   <div class="cpick"><button type="button" id="csingle" aria-pressed="false">單頁</button><button type="button" id="cmulti" aria-pressed="true">多頁</button></div>
   <div class="cbot">
     <button id="cundo" type="button" hidden>↶ 復原</button>
@@ -632,11 +632,10 @@ $('#edel').addEventListener('click',e=>{
 
 /* ---------- live camera ---------- */
 const vid=$('#vid'),ov=$('#ov'),small=cv(4,4);
-let stream=null,camOn=false,loopT=0,liveQ=null,prevQ=null,shotQ=null,stable=0,armed=true,miss=0,working=0,auto=true,single=false,queue=Promise.resolve(),camDoc=null,session=[];
-try{auto=localStorage.getItem('scanAuto')!=='0';single=localStorage.getItem('scanSingle')==='1'}catch(e){}
+let stream=null,camOn=false,loopT=0,liveQ=null,prevQ=null,shotQ=null,stable=0,armed=true,miss=0,working=0,single=false,queue=Promise.resolve(),camDoc=null,session=[];
+try{single=localStorage.getItem('scanSingle')==='1'}catch(e){}
 const setHint=t=>{$('#chint').textContent=t};
 function setCamUI(){
-  $('#cauto').setAttribute('aria-pressed',auto);$('#cauto').textContent=auto?'自動拍：開':'自動拍：關';
   $('#csingle').setAttribute('aria-pressed',single);$('#cmulti').setAttribute('aria-pressed',!single);
   const n=session.length;$('#ccount').textContent=n;$('.last').hidden=!n;$('#cundo').hidden=!n;$('#cdone').hidden=!n;
 }
@@ -685,8 +684,7 @@ function track(){
   if(!armed){if(qdiff(liveQ,shotQ)>.12)armed=true;else{setHint('拍好了，換下一張');return}}
   if(prevQ&&qdiff(liveQ,prevQ)<.015){if(!stable)stable=now}else stable=0;
   prevQ=liveQ;
-  if(auto&&stable&&now-stable>900){capture();return}
-  setHint(auto?(stable?'拿穩…':'找到文件'):'找到文件，按快門');
+  setHint('找到文件，按快門');
 }
 function drawOv(){
   const W=ov.clientWidth,H=ov.clientHeight,r=window.devicePixelRatio||1;
@@ -720,7 +718,6 @@ $('#cundo').addEventListener('click',()=>{
   const last=[...session].reverse().find(s=>s.p);if(last)$('#last').src=last.p.url;
   armed=true;setCamUI();setHint('已復原');
 });
-$('#cauto').addEventListener('click',()=>{auto=!auto;setCamUI();stable=0;try{localStorage.setItem('scanAuto',auto?'1':'0')}catch(e){}});
 $('#csingle').addEventListener('click',()=>{single=true;setCamUI();try{localStorage.setItem('scanSingle','1')}catch(e){}});
 $('#cmulti').addEventListener('click',()=>{single=false;setCamUI();try{localStorage.setItem('scanSingle','0')}catch(e){}});
 $('#cclose').addEventListener('click',()=>closeCam());
