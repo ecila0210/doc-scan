@@ -158,8 +158,8 @@ main{flex:1;overflow:auto;padding:4px max(16px,env(safe-area-inset-right)) 140px
   </header>
   <main><div id="grid"></div></main>
   <nav class="bar">
-    <button class="btn" id="dshoot" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>繼續拍</button>
-    <button class="btn pri" id="pdf" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>存 PDF</button>
+    <button class="btn pri" id="dshoot" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>繼續拍</button>
+    <button class="btn" id="pdf" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>存 PDF</button>
     <button class="btn" id="ddel" type="button">刪除文件</button>
   </nav>
 </section>
@@ -183,20 +183,6 @@ main{flex:1;overflow:auto;padding:4px max(16px,env(safe-area-inset-right)) 140px
     <div class="sl"><label for="elvl">白底強度</label><input id="elvl" type="range" min="0" max="100" value="65"></div>
     <div class="r"><button id="eauto" type="button">自動偵測</button><button id="efull" type="button">整張</button><button id="erot" type="button">旋轉 90°</button><button id="ejpg" type="button">存 JPG</button><button id="edel" type="button">刪除這頁</button></div>
   </div>
-</div>
-
-<div id="camv" hidden>
-  <video id="vid" playsinline muted autoplay></video>
-  <canvas id="ov"></canvas>
-  <div id="flash"></div>
-  <div class="ctop"><button id="cclose" type="button">✕</button><span id="chint">開啟相機…</span><span style="width:44px"></span></div>
-  <div class="cpick"><button type="button" id="csingle" aria-pressed="false">單頁</button><button type="button" id="cmulti" aria-pressed="true">多頁</button></div>
-  <div class="cbot">
-    <button id="cundo" type="button" hidden>↶ 復原</button>
-    <button id="snap" type="button" aria-label="拍照"><span></span></button>
-    <div class="cright"><div class="last" hidden><img id="last" alt=""><span id="ccount"></span></div><button id="cdone" type="button" hidden>完成</button></div>
-  </div>
-  <label id="sys" class="btn" for="cam" hidden>改用系統相機</label>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -332,6 +318,83 @@ function detectRaw(c,M=360){
   return q;
 }
 
+
+/* ---------- OpenCV edge + contour detector (primary) ---------- */
+let CVP=null;
+function loadCV(){
+  if(CVP)return CVP;
+  CVP=new Promise(res=>{
+    const done=m=>{window.__cv=m;res(true)};
+    const t=setTimeout(()=>res(null),60000);
+    const s=document.createElement('script');s.src='lib/opencv.js';s.async=true;
+    s.onload=()=>{try{const m=window.cv;
+      if(m&&m.Mat){clearTimeout(t);done(m)}
+      else if(m&&typeof m.then==='function'&&!('onRuntimeInitialized' in m)){m.then(x=>{clearTimeout(t);const o=x;if(o&&o.Mat)done(o);else o.onRuntimeInitialized=()=>done(o)})}
+      else if(m){m.onRuntimeInitialized=()=>{clearTimeout(t);done(m)}}
+      else res(null)}catch(e){res(null)}};
+    s.onerror=()=>res(null);document.head.appendChild(s);
+  });
+  return CVP;
+}
+function order4(q){
+  const cx=q.reduce((a,p)=>a+p[0],0)/4,cy=q.reduce((a,p)=>a+p[1],0)/4;
+  q=q.slice().sort((p,r)=>Math.atan2(p[1]-cy,p[0]-cx)-Math.atan2(r[1]-cy,r[0]-cx));
+  let t0=0;for(let i=1;i<4;i++)if(q[i][0]+q[i][1]<q[t0][0]+q[t0][1])t0=i;
+  return [0,1,2,3].map(i=>q[(t0+i)%4]);
+}
+function plausible(q,w,h){
+  if(!q)return false;const a=area(q)/(w*h);if(a<.08||a>.995)return false;
+  for(let k=0;k<4;k++){const A=q[(k+3)%4],B=q[k],C=q[(k+1)%4],v1=[A[0]-B[0],A[1]-B[1]],v2=[C[0]-B[0],C[1]-B[1]];
+    const g=Math.acos(Math.max(-1,Math.min(1,(v1[0]*v2[0]+v1[1]*v2[1])/((Math.hypot(...v1)*Math.hypot(...v2))||1))))*180/Math.PI;
+    if(g<45||g>135)return false}
+  return true;
+}
+function cvDetect(c){
+  const cv=window.__cv;if(!cv||!cv.Mat)return null;
+  const M=720,s=Math.min(1,M/Math.max(c.width,c.height)),w=Math.round(c.width*s),h=Math.round(c.height*s);
+  const k=document.createElement('canvas');k.width=w;k.height=h;k.getContext('2d').drawImage(c,0,0,w,h);
+  const mats=[];const mk=m=>{mats.push(m);return m};
+  let best=null,bestA=0;
+  try{
+    const src=mk(cv.imread(k)),g=mk(new cv.Mat()),b=mk(new cv.Mat()),e=mk(new cv.Mat());
+    cv.cvtColor(src,g,cv.COLOR_RGBA2GRAY);
+    cv.GaussianBlur(g,b,new cv.Size(7,7),0);
+    // median brightness -> automatic Canny thresholds
+    const d=b.data;const hist=new Array(256).fill(0);for(let i=0;i<d.length;i+=7)hist[d[i]]++;
+    let half=Math.floor(d.length/7/2),med=0;for(let i=0,acc=0;i<256;i++){acc+=hist[i];if(acc>=half){med=i;break}}
+    const kern=mk(cv.Mat.ones(5,5,cv.CV_8U));
+    const tries=[[.66*med,1.33*med],[20,60],[50,150]];
+    for(const [lo,hi] of tries){
+      cv.Canny(b,e,Math.max(5,lo),Math.max(15,hi));
+      cv.morphologyEx(e,e,cv.MORPH_CLOSE,kern);
+      const cs=new cv.MatVector(),hr=new cv.Mat();
+      cv.findContours(e,cs,hr,cv.RETR_LIST,cv.CHAIN_APPROX_SIMPLE);
+      for(let i=0;i<cs.size();i++){
+        const cnt=cs.get(i),hull=new cv.Mat();cv.convexHull(cnt,hull,false,true);
+        const peri=cv.arcLength(hull,true);
+        for(const eps of [.02,.03,.04]){
+          const ap=new cv.Mat();cv.approxPolyDP(hull,ap,eps*peri,true);
+          if(ap.rows===4){const q=order4([0,1,2,3].map(j=>[ap.data32S[j*2],ap.data32S[j*2+1]]));const A=area(q);
+            if(A>bestA&&plausible(q,w,h)){bestA=A;best=q}}
+          ap.delete();if(best&&bestA)break;
+        }
+        hull.delete();cnt.delete();
+      }
+      cs.delete();hr.delete();
+      if(best&&bestA>.2*w*h)break;
+    }
+  }catch(err){console.error(err);best=null}
+  finally{mats.forEach(m=>{try{m.delete()}catch(_){}})}
+  return best?best.map(p=>[p[0]/s,p[1]/s]):null;
+}
+// best available detector: OpenCV first, then the brightness method
+function findPaper(c){
+  let q=null;try{q=cvDetect(c)}catch(e){}
+  if(q&&plausible(q,c.width,c.height))return q;
+  q=detectRaw(c,900);
+  return q&&plausible(q,c.width,c.height)?q:null;
+}
+
 /* ---------- perspective warp ---------- */
 function homo(from,to){
   const A=[],B=[];
@@ -352,8 +415,7 @@ function aspect(q,iw,ih){
   const cr=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]],dt=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
   const c14=cr(m[0],m[3]),k2=dt(c14,m[2])/dt(cr(m[1],m[3]),m[2]),k3=dt(c14,m[1])/dt(cr(m[2],m[3]),m[1]);
   const n2=m[1].map((v,i)=>k2*v-m[0][i]),n3=m[2].map((v,i)=>k3*v-m[0][i]),L=Math.max(iw,ih);
-  let f2=-(n2[0]*n3[0]+n2[1]*n3[1])/(n2[2]*n3[2]);
-  if(!(f2>(.4*L)**2&&f2<(2.5*L)**2))f2=(.75*L)**2;
+  const f2=(.8*L)**2; // phone main camera: focal length ≈ 0.8 × long side
   const r=Math.sqrt((n2[0]**2+n2[1]**2+f2*n2[2]**2)/(n3[0]**2+n3[1]**2+f2*n3[2]**2));
   return isFinite(r)&&r>.2&&r<5?r:null;
 }
@@ -364,7 +426,7 @@ function trim(c){
   const row=y=>{let s=0,n=0;for(let x=Math.floor(w*.1);x<w*.9;x+=3){s+=wh((y*w+x)*4);n++}return s/n};
   const col=x=>{let s=0,n=0;for(let y=Math.floor(h*.1);y<h*.9;y+=3){s+=wh((y*w+x)*4);n++}return s/n};
   const ref=Math.max(row(Math.floor(h*.2)),row(Math.floor(h*.5)),row(Math.floor(h*.8)),col(Math.floor(w*.2)),col(Math.floor(w*.8)))*.8;
-  const lim=k=>Math.floor(k*.15);
+  const lim=k=>Math.floor(k*.03);
   let t=0,b=0,l=0,r=0;
   while(t<lim(h)&&row(t)<ref)t++;
   while(b<lim(h)&&row(h-1-b)<ref)b++;
@@ -381,7 +443,7 @@ function warp(src,q){
   {const r=aspect(q,src.width,src.height),L=Math.max(W,H);
    if(r){if(r>=1){W=L;H=L/r}else{H=L;W=L*r}}
    const t=Math.max(W,H)/Math.min(W,H);
-   for(const k of [Math.SQRT2,11/8.5])if(Math.abs(t-k)/k<.06){if(H>=W)W=H/k;else H=W/k;break}}
+   for(const k of [Math.SQRT2,11/8.5])if(Math.abs(t-k)/k<.09){if(H>=W)W=H/k;else H=W/k;break}}
   const sc=Math.min(1,3300/Math.max(W,H));W=Math.max(8,Math.round(W*sc));H=Math.max(8,Math.round(H*sc));
   const m=homo([[0,0],[W,0],[W,H],[0,H]],q);
   const sw=src.width,sh=src.height,sd=src.getContext('2d').getImageData(0,0,sw,sh).data;
@@ -445,7 +507,9 @@ const fmt=t=>{const d=new Date(t);return `${d.getFullYear()}/${d.getMonth()+1}/$
 /* ---------- add pages ---------- */
 let busy=false;
 async function addCanvas(c,q,doc){
-  const p={id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),doc:doc.id,dn:doc.name,dt:doc.t,o:Date.now(),q:q||detect(c),mode:defMode,lvl:defLvl,rot:0,src:await toBlob(c,.92)};
+  if(!q){if(!window.__cv)toast('第一次使用，正在下載辨識元件…',0);await Promise.race([loadCV(),new Promise(r=>setTimeout(r,20000))]);q=findPaper(c)}
+  const found=!!q;
+  const p={id:Date.now().toString(36)+Math.random().toString(36).slice(2,7),doc:doc.id,dn:doc.name,dt:doc.t,o:Date.now(),found,q:q||full(c),mode:defMode,lvl:defLvl,rot:0,src:await toBlob(c,.92)};
   await build(p,c);pages.push(p);put(p);return p;
 }
 async function addFiles(list,doc){
@@ -456,15 +520,16 @@ async function addFiles(list,doc){
     try{await addCanvas(await fileToCanvas(files[i]),null,doc);ok++}catch(e){console.error(e)}
   }
   busy=false;
-  toast(ok===files.length?`已加入 ${ok} 頁`:`加入 ${ok} 頁，${files.length-ok} 張讀不到`);
-  if(ok)openDoc(doc.id);
+  if(!ok){toast('照片讀不到');return}
+  openDoc(doc.id);
+  const P=docPages(doc.id),miss=P.findIndex(p=>p.found===false&&!p.ok);
+  if(miss>=0){toast('找不到紙的邊，請拖四個角對準紙');const p=P[miss];p.ok=true;put(p);openEd(p,miss,'crop');return}
+  toast(files.length>1?`已加入 ${ok} 頁`:`已加入第 ${P.length} 頁，按「繼續拍」拍下一頁`);
 }
 let fileDoc=null;
-$('#lib').addEventListener('click',()=>{fileDoc=cur?{id:cur,name:docPages(cur)[0]?.dn,t:docPages(cur)[0]?.dt}:newDoc()});
-$('#cam').addEventListener('click',()=>{fileDoc=cur?{id:cur,name:docPages(cur)[0]?.dn,t:docPages(cur)[0]?.dt}:newDoc()});
+$('#lib').addEventListener('click',()=>{fileDoc=curDoc()});
 for(const id of ['#cam','#lib'])$(id).addEventListener('change',e=>{
   const f=e.target.files,d=fileDoc&&fileDoc.name?fileDoc:newDoc();
-  if(!$('#camv').hidden)closeCam(true);
   addFiles(f,d).finally(()=>{e.target.value=''});
 });
 
@@ -561,14 +626,14 @@ async function exportPdf(id){
 const ed={p:null,i:0,src:null,q:null,mode:'color',lvl:65,rot:0,view:'res',sc:1};
 const ecv=$('#ecv'),esv=$('#esv'),stage=$('#stage'),SVGNS='http://www.w3.org/2000/svg';
 const handles=[0,1,2,3].map(k=>{const g=document.createElementNS(SVGNS,'g');g.setAttribute('class','h');g.innerHTML='<circle class="t" r="24"/><circle class="v" r="11"/>';g.dataset.k=k;esv.appendChild(g);return g});
-async function openEd(p,i){
+async function openEd(p,i,view){
   if(!p)return;toast('開啟中…',0);
   try{ed.src=await fileToCanvas(p.src)}catch(e){toast('讀不到這張');return}
   $('#toast').classList.remove('on');
   Object.assign(ed,{p,i,q:p.q.map(a=>a.slice()),mode:p.mode,lvl:p.lvl,rot:p.rot});
   $('#etitle').textContent=`第 ${i+1} 頁`;$('#elvl').value=ed.lvl;
   const del=$('#edel');del.classList.remove('warn');del.textContent='刪除這頁';
-  $('#ed').hidden=false;setModes();setView('res');
+  $('#ed').hidden=false;setModes();setView(view||'res');
 }
 function closeEd(){$('#ed').hidden=true;ed.src=null;const r=$('#res');if(r.src)URL.revokeObjectURL(r.src);r.removeAttribute('src')}
 function setModes(){document.querySelectorAll('.modes button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===ed.mode));$('#elvl').disabled=ed.mode==='orig'}
@@ -609,7 +674,7 @@ $('#tcrop').addEventListener('click',()=>setView('crop'));
 $('#tres').addEventListener('click',()=>setView('res'));
 document.querySelector('.modes').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;ed.mode=b.dataset.m;setModes();setView('res')});
 let lt;$('#elvl').addEventListener('input',e=>{ed.lvl=+e.target.value;clearTimeout(lt);lt=setTimeout(()=>setView('res'),250)});
-$('#eauto').addEventListener('click',()=>{ed.q=detect(ed.src);setView('crop')});
+$('#eauto').addEventListener('click',()=>{ed.q=findPaper(ed.src)||full(ed.src);setView('crop')});
 $('#efull').addEventListener('click',()=>{ed.q=full(ed.src);setView('crop')});
 $('#erot').addEventListener('click',()=>{ed.rot=(ed.rot+1)%4;setView('res')});
 $('#ecancel').addEventListener('click',closeEd);
@@ -632,96 +697,15 @@ $('#edel').addEventListener('click',e=>{
   closeEd();renderDoc();toast('已刪除');
 });
 
-/* ---------- live camera ---------- */
-const vid=$('#vid'),ov=$('#ov'),small=cv(4,4);
-let stream=null,camOn=false,loopT=0,working=0,single=false,queue=Promise.resolve(),camDoc=null,session=[];
-try{single=localStorage.getItem('scanSingle')==='1'}catch(e){}
-const setHint=t=>{$('#chint').textContent=t};
-function setCamUI(){
-  $('#csingle').setAttribute('aria-pressed',single);$('#cmulti').setAttribute('aria-pressed',!single);
-  const n=session.length;$('#ccount').textContent=n;$('.last').hidden=!n;$('#cundo').hidden=!n;$('#cdone').hidden=!n;
-}
-$('#shoot').addEventListener('click',()=>openCam());
-async function openCam(){
-  camDoc=cur?{id:cur,name:docPages(cur)[0].dn,t:docPages(cur)[0].dt}:newDoc();
-  if(!(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia)){fileDoc=camDoc;$('#cam').click();return}
-  session=[];$('#camv').hidden=false;$('#sys').hidden=true;setCamUI();setHint('開啟相機…');
-  try{stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:4032},height:{ideal:3024}}})}
-  catch(e){setHint('無法開啟相機，請允許相機權限');$('#sys').hidden=false;fileDoc=camDoc;return}
-  vid.srcObject=stream;try{await vid.play()}catch(e){}
-  camOn=true;drawOv();setHint('把紙對齊方框，按快門');
-}
-async function closeCam(silent){
-  camOn=false;clearTimeout(loopT);
-  if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;vid.srcObject=null;
-  $('#camv').hidden=true;
-  if(silent)return;
-  if(session.length){
-    if(working)toast('處理中…',0);
-    await queue;$('#toast').classList.remove('on');
-    openDoc(camDoc.id);
-  }else if(cur)renderDoc();else renderHome();
-}
-// fixed A4 guide frame on screen (never changes shape)
-function guide(){
-  const W=ov.clientWidth,H=ov.clientHeight,top=Math.max(70,H*.09),bot=Math.max(200,H*.24);
-  let gw=Math.min(W*.86,(H-top-bot)/Math.SQRT2),gh=gw*Math.SQRT2;
-  return {W,H,x:(W-gw)/2,y:top+((H-top-bot)-gh)/2,w:gw,h:gh};
-}
-function drawOv(){
-  const g=guide(),r=window.devicePixelRatio||1;
-  if(ov.width!==Math.round(g.W*r)||ov.height!==Math.round(g.H*r)){ov.width=Math.round(g.W*r);ov.height=Math.round(g.H*r)}
-  const x=ov.getContext('2d');x.setTransform(r,0,0,r,0,0);x.clearRect(0,0,g.W,g.H);
-  x.fillStyle='rgba(0,0,0,.45)';x.beginPath();x.rect(0,0,g.W,g.H);x.rect(g.x,g.y,g.w,g.h);x.fill('evenodd');
-  x.strokeStyle='rgba(255,255,255,.7)';x.lineWidth=1.5;x.strokeRect(g.x,g.y,g.w,g.h);
-  const L=Math.min(g.w,g.h)*.12;x.strokeStyle='#ff4f2e';x.lineWidth=5;x.lineCap='round';
-  for(const [cx,cy,dx,dy] of [[g.x,g.y,1,1],[g.x+g.w,g.y,-1,1],[g.x+g.w,g.y+g.h,-1,-1],[g.x,g.y+g.h,1,-1]]){
-    x.beginPath();x.moveTo(cx+dx*L,cy);x.lineTo(cx,cy);x.lineTo(cx,cy+dy*L);x.stroke()}
-}
-const ovRO=new ResizeObserver(()=>{if(camOn)drawOv()});ovRO.observe(ov);
-function loop(){}
-function capture(){
-  const vw=vid.videoWidth,vh=vid.videoHeight;if(!camOn||!vw)return;
-  const s=Math.min(1,MAXS/Math.max(vw,vh)),c=cv(Math.round(vw*s),Math.round(vh*s));
-  c.getContext('2d').drawImage(vid,0,0,c.width,c.height);
-  // guide frame -> photo coordinates
-  const g=guide(),k=Math.max(g.W/vw,g.H/vh),ox=(g.W-vw*k)/2,oy=(g.H-vh*k)/2;
-  const toC=(X,Y)=>[Math.min(c.width,Math.max(0,(X-ox)/k*s)),Math.min(c.height,Math.max(0,(Y-oy)/k*s))];
-  const gq=[toC(g.x,g.y),toC(g.x+g.w,g.y),toC(g.x+g.w,g.y+g.h),toC(g.x,g.y+g.h)];
-  working++;
-  const f=$('#flash');f.classList.add('on');setTimeout(()=>f.classList.remove('on'),60);
-  if(navigator.vibrate)try{navigator.vibrate(30)}catch(e){}
-  const slot={p:null};session.push(slot);setCamUI();setHint(`已拍 ${session.length} 頁`);
-  queue=queue.then(tick).then(()=>{
-    // look for the paper's edges only inside (and just around) the frame
-    const gw=gq[1][0]-gq[0][0],gh=gq[3][1]-gq[0][1],m=.1;
-    const x0=Math.max(0,Math.floor(gq[0][0]-gw*m)),y0=Math.max(0,Math.floor(gq[0][1]-gh*m)),x1=Math.min(c.width,Math.ceil(gq[1][0]+gw*m)),y1=Math.min(c.height,Math.ceil(gq[3][1]+gh*m));
-    const sub=cv(x1-x0,y1-y0);sub.getContext('2d').drawImage(c,x0,y0,sub.width,sub.height,0,0,sub.width,sub.height);
-    let q=detectRaw(sub,900);
-    if(q){q=q.map(p=>[p[0]+x0,p[1]+y0]);const r=area(q)/(gw*gh);if(r<.45||r>1.35)q=null}
-    return addCanvas(c,q||gq,camDoc);
-  }).then(p=>{
-    slot.p=p;if(slot.undone){drop(p.id);pages=pages.filter(x=>x!==p);return}
-    $('#last').src=p.url;
-  }).catch(e=>console.error(e)).finally(()=>{working--});
-  if(single)setTimeout(()=>closeCam(),150);
-}
-$('#snap').addEventListener('click',capture);
-$('#cundo').addEventListener('click',()=>{
-  const slot=session.pop();if(!slot)return;
-  if(slot.p){drop(slot.p.id);pages=pages.filter(x=>x!==slot.p)}else slot.undone=true;
-  const last=[...session].reverse().find(s=>s.p);if(last)$('#last').src=last.p.url;
-  setCamUI();setHint('已復原');
-});
-$('#csingle').addEventListener('click',()=>{single=true;setCamUI();try{localStorage.setItem('scanSingle','1')}catch(e){}});
-$('#cmulti').addEventListener('click',()=>{single=false;setCamUI();try{localStorage.setItem('scanSingle','0')}catch(e){}});
-$('#cclose').addEventListener('click',()=>closeCam());
-$('#cdone').addEventListener('click',()=>closeCam());
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&camOn)closeCam()});
+/* ---------- camera: iPhone's own camera (full resolution, autofocus) ---------- */
+function curDoc(){const P=cur?docPages(cur):[];return P.length?{id:cur,name:P[0].dn,t:P[0].dt}:newDoc()}
+function openCam(){fileDoc=curDoc();$('#cam').click()}
+$('#shoot').addEventListener('click',openCam);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('#ed').hidden)closeEd()});
+window.__scan={findPaper,cvDetect,detectRaw,loadCV,fileToCanvas};
 
 /* ---------- start ---------- */
-renderHome();loadAll();
+renderHome();loadAll();setTimeout(loadCV,300);
 if(window.claude&&window.claude.use)window.claude.use('downloads').then(d=>{dl=d}).catch(()=>{});
 }
 </script>
