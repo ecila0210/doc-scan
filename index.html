@@ -119,6 +119,11 @@ main{flex:1;overflow:auto;padding:4px max(16px,env(safe-area-inset-right)) 140px
 #cdone{font-weight:700;background:var(--acc)!important;border-color:var(--acc)!important}
 #cdone[hidden]{display:none}
 #sys{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);color:var(--ink);max-width:240px}
+#sharev{position:fixed;inset:0;background:#000a;z-index:45;display:flex;align-items:flex-end;justify-content:center}
+#sharev .sheet{background:var(--bg);color:var(--ink);width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:22px 20px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
+#sharev .sheet svg{width:44px;height:44px;color:var(--acc)}
+#sharev .sheet b{font-size:18px;word-break:break-all}
+#sharev .btn{max-width:none;width:100%}
 @media(prefers-reduced-motion:reduce){#toast,#flash{transition:none}}
 </style>
 </head>
@@ -167,6 +172,16 @@ main{flex:1;overflow:auto;padding:4px max(16px,env(safe-area-inset-right)) 140px
 <input class="vh" id="cam" type="file" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true">
 <input class="vh" id="lib" type="file" accept="image/*" multiple tabindex="-1" aria-hidden="true">
 <div id="toast" role="status"></div>
+<div id="sharev" hidden>
+  <div class="sheet" role="dialog" aria-labelledby="shname">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>
+    <b id="shname"></b>
+    <span id="shsize" class="sub"></span>
+    <button class="btn pri" id="shgo" type="button">分享／儲存（LINE、檔案…）</button>
+    <button class="btn" id="shdl" type="button">直接下載</button>
+    <button class="ghost" id="shx" type="button">取消</button>
+  </div>
+</div>
 
 <div id="ed" hidden>
   <div class="top"><button id="ecancel" type="button">取消</button><b id="etitle">第 1 頁</b><button id="edone" class="pri" type="button">完成</button></div>
@@ -215,13 +230,14 @@ async function loadAll(){
 
 /* ---------- image io ---------- */
 async function fileToCanvas(f){
-  let bmp;
-  try{bmp=await createImageBitmap(f,{imageOrientation:'from-image'})}
-  catch(e){bmp=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=URL.createObjectURL(f)})}
-  const w0=bmp.width,h0=bmp.height,s=Math.min(1,MAXS/Math.max(w0,h0));
-  const c=cv(Math.round(w0*s),Math.round(h0*s));c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);
-  if(bmp.close)bmp.close();
-  return c;
+  // <img> always applies the photo's rotation flag (EXIF) on iPhone Safari; createImageBitmap does not on some iOS versions
+  const u=URL.createObjectURL(f);
+  try{
+    const im=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=u});
+    const w0=im.naturalWidth,h0=im.naturalHeight,s=Math.min(1,MAXS/Math.max(w0,h0));
+    const c=cv(Math.round(w0*s),Math.round(h0*s));c.getContext('2d').drawImage(im,0,0,c.width,c.height);
+    return c;
+  }finally{URL.revokeObjectURL(u)}
 }
 
 /* ---------- corner detection ---------- */
@@ -443,7 +459,12 @@ function warp(src,q){
   {const r=aspect(q,src.width,src.height),L=Math.max(W,H);
    if(r){if(r>=1){W=L;H=L/r}else{H=L;W=L*r}}
    const t=Math.max(W,H)/Math.min(W,H);
-   for(const k of [Math.SQRT2,11/8.5])if(Math.abs(t-k)/k<.09){if(H>=W)W=H/k;else H=W/k;break}}
+   for(const k of [Math.SQRT2,11/8.5])if(Math.abs(t-k)/k<.09){
+     // a standard sheet is stored upright unless it clearly lies sideways in the photo
+     const rawW=Math.max(dist(q[0],q[1]),dist(q[3],q[2])),rawH=Math.max(dist(q[0],q[3]),dist(q[1],q[2]));
+     const side=rawW/rawH>1.15;const L2=Math.max(W,H);
+     if(side){W=L2;H=L2/k}else{H=L2;W=L2/k}
+     break}}
   const sc=Math.min(1,3300/Math.max(W,H));W=Math.max(8,Math.round(W*sc));H=Math.max(8,Math.round(H*sc));
   const m=homo([[0,0],[W,0],[W,H],[0,H]],q);
   const sw=src.width,sh=src.height,sd=src.getContext('2d').getImageData(0,0,sw,sh).data;
@@ -592,20 +613,31 @@ function anchorSave(filename,data){
   const u=URL.createObjectURL(data),a=document.createElement('a');a.href=u;a.download=filename;document.body.appendChild(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(u),60000);toast('已下載');
 }
+let shareFile=null;
+function sizeText(n){return n>1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB'}
 async function save(filename,data){
   if(dl){
     try{await dl.save({filename,data});toast('已存檔')}
     catch(e){const c=e&&e.code;toast(c==='declined'?'已取消':c==='host_unavailable'?'這個 App 不能存檔，請用瀏覽器開啟':c==='rate_limited'?'請稍等再試':'存檔失敗')}
     return;
   }
+  // iPhone only opens the share sheet straight from a tap, so the file is made first and shared on the next tap
   const type=filename.endsWith('.pdf')?'application/pdf':'image/jpeg';
-  let file=null;try{file=new File([data],filename,{type})}catch(e){}
-  if(file&&navigator.canShare&&navigator.canShare({files:[file]})){
-    try{await navigator.share({files:[file]});return}
-    catch(e){if(e&&e.name==='AbortError')return}
-  }
-  anchorSave(filename,data);
+  try{shareFile=new File([data],filename,{type})}catch(e){shareFile=null}
+  shareFile&&(shareFile._blob=data);
+  $('#shname').textContent=filename;$('#shsize').textContent=sizeText(data.size||0);
+  $('#shgo').hidden=!(shareFile&&navigator.canShare&&navigator.canShare({files:[shareFile]}));
+  $('#shdl').dataset.name=filename;shareBlob=data;
+  $('#sharev').hidden=false;
 }
+let shareBlob=null;
+$('#shgo').addEventListener('click',()=>{
+  if(!shareFile)return;
+  navigator.share({files:[shareFile]}).then(()=>{$('#sharev').hidden=true}).catch(e=>{if(!(e&&e.name==='AbortError'))toast('無法分享，請改用「直接下載」')});
+});
+$('#shdl').addEventListener('click',()=>{if(shareBlob)anchorSave($('#shdl').dataset.name,shareBlob);$('#sharev').hidden=true});
+$('#shx').addEventListener('click',()=>{$('#sharev').hidden=true});
+$('#sharev').addEventListener('click',e=>{if(e.target.id==='sharev')$('#sharev').hidden=true});
 async function exportPdf(id){
   const P=docPages(id);if(!P.length||busy)return;
   if(!window.jspdf){toast('PDF 元件還在載入，請稍候');return}
