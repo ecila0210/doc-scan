@@ -39,6 +39,8 @@ main{flex:1;overflow:auto;padding:4px max(16px,env(safe-area-inset-right)) 140px
 .doc .meta{color:var(--mut);font-size:14px}
 .doc .act{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
 .doc .act button{min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 14px;font-size:15px}
+.doc .act button.del{color:var(--mut)}
+.doc .act button.del.warn{border-color:var(--acc);color:var(--acc);font-weight:700}
 .doc .act button.pri{background:var(--acc);border-color:var(--acc);color:var(--accInk);font-weight:700}
 #empty{display:flex;flex-direction:column;align-items:center;text-align:center;gap:14px;padding:5vh 8px;max-width:520px;margin:0 auto}
 #empty svg{width:min(78vw,320px);height:auto}
@@ -559,12 +561,17 @@ function renderHome(){
   const L=docs();
   $('#empty').hidden=L.length>0;
   $('#hcount').textContent=L.length?`${L.length} 份文件`:'';
-  $('#docs').innerHTML=L.map(d=>`<div class="doc"><button class="th" type="button" data-open="${esc(d.id)}" aria-label="查看 ${esc(d.name)}"><img src="${d.first.url}" alt=""></button><div><b>${esc(d.name)}</b><span class="meta">${fmt(d.t)} · ${d.n} 頁</span><div class="act"><button type="button" class="pri" data-pdf="${esc(d.id)}">存 PDF</button><button type="button" data-open="${esc(d.id)}">查看</button></div></div></div>`).join('');
+  $('#docs').innerHTML=L.map(d=>`<div class="doc"><button class="th" type="button" data-open="${esc(d.id)}" aria-label="查看 ${esc(d.name)}"><img src="${d.first.url}" alt=""></button><div><b>${esc(d.name)}</b><span class="meta">${fmt(d.t)} · ${d.n} 頁</span><div class="act"><button type="button" class="pri" data-pdf="${esc(d.id)}">存 PDF</button><button type="button" data-open="${esc(d.id)}">查看</button><button type="button" class="del" data-del="${esc(d.id)}">刪除</button></div></div></div>`).join('');
 }
 $('#docs').addEventListener('click',e=>{
   const b=e.target.closest('button');if(!b)return;
   if(b.dataset.open)openDoc(b.dataset.open);
   else if(b.dataset.pdf)exportPdf(b.dataset.pdf);
+  else if(b.dataset.del){
+    if(!b.classList.contains('warn')){b.classList.add('warn');b.textContent='確定刪除？';setTimeout(()=>{if(b.isConnected){b.classList.remove('warn');b.textContent='刪除'}},3000);return}
+    const id=b.dataset.del;for(const p of docPages(id)){drop(p.id);URL.revokeObjectURL(p.url)}
+    pages=pages.filter(p=>p.doc!==id);renderHome();toast('已刪除');
+  }
 });
 
 /* ---------- document view ---------- */
